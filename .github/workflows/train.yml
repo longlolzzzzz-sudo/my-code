@@ -1,0 +1,40 @@
+name: train
+on:
+  workflow_dispatch:
+    inputs:
+      elo:
+        description: "Stockfish start level (ignored once state/level.txt exists)"
+        default: "2000"
+permissions:
+  contents: write
+concurrency: train
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Stockfish
+        run: sudo apt-get update && sudo apt-get install -y stockfish
+      - name: Build
+        run: |
+          unzip -o mybot-rs.zip
+          cp state/* mybot-rs/ 2>/dev/null || true
+          cargo build --release --manifest-path mybot-rs/Cargo.toml
+      - name: Play and learn
+        env:
+          STOCKFISH: /usr/games/stockfish
+          ELO: ${{ inputs.elo }}
+        run: |
+          cd mybot-rs
+          timeout 5h ./target/release/mybot ladder "$ELO" || [ $? = 124 ]
+      - name: Save what it learned
+        if: always()
+        run: |
+          mkdir -p state
+          cp mybot-rs/weights.txt mybot-rs/level.txt state/ 2>/dev/null || true
+          if [ -f mybot-rs/data.txt ]; then tail -n 200000 mybot-rs/data.txt > state/data.txt; fi
+          git config user.name trainer
+          git config user.email trainer@users.noreply.github.com
+          git add -A state
+          git diff --cached --quiet || { git commit -m "training results" && git push; }
